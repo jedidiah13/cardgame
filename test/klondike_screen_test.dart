@@ -271,9 +271,9 @@ void main() {
     Map<String, dynamic> saved() =>
         jsonDecode(store.data['appearance']!) as Map<String, dynamic>;
     await pick('table blue');
-    await pick('red green');
-    expect(saved()['redSuits'], 'green');
-    await pick('black green');
+    await pick('red blue');
+    expect(saved()['redSuits'], 'blue');
+    await pick('black blue');
     expect(saved()['blackSuits'], 'black');
     await tester.pageBack();
     await tester.pumpAndSettle();

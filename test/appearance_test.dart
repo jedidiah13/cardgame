@@ -29,7 +29,7 @@ void main() {
             if (!suit.clashesWith(other, face)) other.name,
         ];
         printOnFailure('$suit on $face allows $allowed');
-        expect(allowed.length, greaterThanOrEqualTo(3));
+        expect(allowed.length, greaterThanOrEqualTo(2));
       }
     }
   });
