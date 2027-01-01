@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets.dart';
 import 'settings.dart';
 
 class KlondikeSettingsScreen extends StatefulWidget {
@@ -32,7 +33,7 @@ class _KlondikeSettingsScreenState extends State<KlondikeSettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          const _Heading('Difficulty'),
+          const SectionHeading('Difficulty'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: DifficultyPicker(
@@ -40,11 +41,11 @@ class _KlondikeSettingsScreenState extends State<KlondikeSettingsScreen> {
               onChanged: (d) => _set(s.withDifficulty(d)),
             ),
           ),
-          const _Note(
+          const Note(
             'Pick a level, or change anything below to make your own. '
-            'Changes to the cards and rules start with your next deal.',
+            'Changes to the rules and help start with your next deal.',
           ),
-          const _Heading('Cards and rules'),
+          const SectionHeading('Cards and rules'),
           _Choice(
             title: 'Cards drawn at a time',
             value: s.drawCount,
@@ -69,7 +70,7 @@ class _KlondikeSettingsScreenState extends State<KlondikeSettingsScreen> {
             value: s.anyCardOnEmpty,
             onChanged: (v) => _set(s.copyWith(anyCardOnEmpty: v)),
           ),
-          const _Heading('Help'),
+          const SectionHeading('Help'),
           _Choice(
             title: 'Undos per game',
             value: s.undoLimit ?? -1,
@@ -82,7 +83,7 @@ class _KlondikeSettingsScreenState extends State<KlondikeSettingsScreen> {
             value: s.hints,
             onChanged: (v) => _set(s.copyWith(hints: v)),
           ),
-          const _Heading('Comfort'),
+          const SectionHeading('Comfort'),
           SwitchListTile(
             title: const Text('Move cards up automatically'),
             subtitle: const Text(
@@ -175,31 +176,5 @@ class _Choice extends StatelessWidget {
         ),
       ],
     ),
-  );
-}
-
-class _Heading extends StatelessWidget {
-  const _Heading(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-    child: Text(
-      text,
-      style: Theme.of(context).textTheme.titleSmall
-          ?.copyWith(color: Theme.of(context).colorScheme.primary),
-    ),
-  );
-}
-
-class _Note extends StatelessWidget {
-  const _Note(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-    child: Text(text, style: Theme.of(context).textTheme.bodySmall),
   );
 }

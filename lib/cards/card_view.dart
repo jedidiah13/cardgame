@@ -2,10 +2,8 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'appearance.dart';
 import 'playing_card.dart';
-
-const _red = Color(0xFFC62828);
-const _black = Color(0xFF1B1F23);
 
 /// A card that turns over when [faceUp] changes.
 class CardView extends StatelessWidget {
@@ -37,6 +35,7 @@ class CardView extends StatelessWidget {
           size: Size.infinite,
           painter: _CardPainter(
             card: turn >= 0.5 ? card : null,
+            look: AppearanceScope.of(context),
             highlighted: highlighted,
             raised: raised,
             shadow: shadow || raised,
@@ -50,6 +49,7 @@ class CardView extends StatelessWidget {
 class _CardPainter extends CustomPainter {
   _CardPainter({
     required this.card,
+    required this.look,
     required this.highlighted,
     required this.raised,
     required this.shadow,
@@ -57,6 +57,7 @@ class _CardPainter extends CustomPainter {
 
   /// Null paints the back.
   final PlayingCard? card;
+  final Appearance look;
   final bool highlighted;
   final bool raised;
   final bool shadow;
@@ -94,11 +95,11 @@ class _CardPainter extends CustomPainter {
   void _paintBack(Canvas canvas, RRect shape, double w) {
     canvas.drawRRect(shape, Paint()..color = Colors.white);
     final inner = shape.deflate(w * 0.06);
-    canvas.drawRRect(inner, Paint()..color = const Color(0xFF1F4E8C));
+    canvas.drawRRect(inner, Paint()..color = look.back.color);
     canvas.save();
     canvas.clipRRect(inner);
     final line = Paint()
-      ..color = const Color(0xFF7FA6D6)
+      ..color = Color.lerp(look.back.color, Colors.white, 0.42)!
       ..strokeWidth = w * 0.02;
     final step = w * 0.18;
     final height = shape.height;
@@ -112,8 +113,8 @@ class _CardPainter extends CustomPainter {
   void _paintFace(Canvas canvas, Size size, RRect shape, PlayingCard card) {
     final w = size.width;
     final h = size.height;
-    final color = card.isRed ? _red : _black;
-    canvas.drawRRect(shape, Paint()..color = const Color(0xFFFFFEFA));
+    final color = look.suitColor(card.suit);
+    canvas.drawRRect(shape, Paint()..color = look.face.color);
 
     // The corner has to stay readable when only the top strip shows.
     _text(
@@ -146,10 +147,7 @@ class _CardPainter extends CustomPainter {
     );
     canvas.drawRRect(
       panel,
-      Paint()
-        ..color = card.isRed
-            ? const Color(0xFFFBE3E0)
-            : const Color(0xFFE1E8F0),
+      Paint()..color = Color.lerp(look.face.color, color, 0.12)!,
     );
     _headpiece(canvas, card.rank, panel.outerRect, color);
   }
@@ -260,6 +258,7 @@ class _CardPainter extends CustomPainter {
   @override
   bool shouldRepaint(_CardPainter old) =>
       old.card != card ||
+      old.look != look ||
       old.highlighted != highlighted ||
       old.raised != raised ||
       old.shadow != shadow;

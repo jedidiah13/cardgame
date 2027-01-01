@@ -55,9 +55,10 @@ class KlondikeSettings {
     hints,
   ];
 
-  /// Whether a new deal is needed for [other]'s rules to take effect.
-  bool dealsLike(KlondikeSettings other) =>
-      '${_challenge.take(4)}' == '${other._challenge.take(4)}';
+  /// Whether [other] is the same apart from comfort settings. If not, a new deal
+  /// is needed for the change to take effect.
+  bool playsLike(KlondikeSettings other) =>
+      '$_challenge' == '${other._challenge}';
 
   Difficulty get difficulty => Difficulty.values.firstWhere(
     (d) =>

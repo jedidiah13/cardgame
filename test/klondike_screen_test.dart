@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:cardgame/cards/appearance.dart';
 import 'package:cardgame/cards/playing_card.dart';
 import 'package:cardgame/klondike/game.dart';
 import 'package:cardgame/klondike/settings.dart';
 import 'package:cardgame/main.dart';
+import 'package:cardgame/stats.dart';
 import 'package:cardgame/store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +24,10 @@ class MemoryStore implements Store {
 
   KlondikeGame get game => KlondikeGame.fromJson(
     (jsonDecode(data['klondike.game']!) as Map)['game'] as Map<String, dynamic>,
+  );
+
+  GameStats get stats => GameStats.fromJson(
+    jsonDecode(data['klondike.stats']!) as Map<String, dynamic>,
   );
 
   void put(KlondikeGame game, [KlondikeSettings? settings]) {
@@ -50,6 +56,13 @@ KlondikeGame sevenAndSix() {
 }
 
 Finder cardFinder(PlayingCard card) => find.byKey(ValueKey(card));
+
+Future<void> openMenu(WidgetTester tester, String item) async {
+  await tester.tap(find.text('Menu'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(item));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   Future<void> open(WidgetTester tester, Store store) async {
@@ -122,7 +135,8 @@ void main() {
     while (game.finishingMoves() == null) {
       game.play(game.hint()!);
     }
-    await open(tester, MemoryStore()..put(game));
+    final store = MemoryStore()..put(game);
+    await open(tester, store);
     await tester.tap(find.text('Finish'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     await tester.pump(const Duration(seconds: 1));
@@ -131,13 +145,15 @@ void main() {
     await tester.tap(find.text('Deal again'));
     await tester.pumpAndSettle();
     expect(find.text('Moves 0'), findsOneWidget);
+    expect(store.stats.won, 1);
+    expect(store.stats.played, 1);
+    expect(store.stats.streak, 1);
   });
 
   testWidgets('settings change the next deal and are saved', (tester) async {
     final store = MemoryStore()..put(sevenAndSix());
     await open(tester, store);
-    await tester.tap(find.text('Settings'));
-    await tester.pumpAndSettle();
+    await openMenu(tester, 'Settings');
     await tester.tap(find.text('Hard'));
     await tester.pumpAndSettle();
     await tester.pageBack();
@@ -191,6 +207,82 @@ void main() {
     expect(store.game.foundationMove(safeOnly: true), isNull);
   });
 
+  testWidgets('leaving a started game is a loss, an untouched one is not', (
+    tester,
+  ) async {
+    final store = MemoryStore()..put(sevenAndSix());
+    await open(tester, store);
+    Future<void> dealNew() async {
+      await tester.tap(find.text('New'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Deal new cards'));
+      await tester.pumpAndSettle();
+    }
+
+    await dealNew();
+    expect(store.data['klondike.stats'], isNull);
+    await tester.tapAt(tester.getCenter(find.byKey(const ValueKey('slot0'))));
+    await tester.pumpAndSettle();
+    await dealNew();
+    expect(store.stats.played, 1);
+    expect(store.stats.playedAt('normal'), 1);
+    expect(store.stats.won, 0);
+
+    await openMenu(tester, 'Stats');
+    expect(find.text('0 of 1'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Reset stats'), 200);
+    await tester.tap(find.text('Reset stats'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    expect(store.stats.played, 0);
+  });
+
+  testWidgets('help changed mid-game waits for the next deal', (tester) async {
+    final store = MemoryStore()..put(sevenAndSix()..play(Move.draw));
+    await open(tester, store);
+    await openMenu(tester, 'Settings');
+    await tester.tap(find.text('Hard'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Hint'), findsOneWidget);
+    await openMenu(tester, 'How to play');
+    await tester.scrollUntilVisible(
+      find.textContaining('turn over one card'),
+      200,
+    );
+  });
+
+  testWidgets('colors apply, are saved, and clashing ones are blocked', (
+    tester,
+  ) async {
+    final store = MemoryStore()..put(sevenAndSix());
+    await open(tester, store);
+    await openMenu(tester, 'Colors');
+    Future<void> pick(String name) async {
+      final swatch = find.byKey(ValueKey(name));
+      await tester.scrollUntilVisible(swatch, 100);
+      await tester.ensureVisible(swatch);
+      await tester.pumpAndSettle();
+      await tester.tap(swatch);
+      await tester.pumpAndSettle();
+    }
+
+    Map<String, dynamic> saved() =>
+        jsonDecode(store.data['appearance']!) as Map<String, dynamic>;
+    await pick('table blue');
+    await pick('red green');
+    expect(saved()['redSuits'], 'green');
+    await pick('black green');
+    expect(saved()['blackSuits'], 'black');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      TableColor.blue.color,
+    );
+  });
+
   testWidgets('a damaged save starts a new game', (tester) async {
     final store = MemoryStore()..data['klondike.game'] = '{"game": 3}';
     await open(tester, store);
@@ -213,9 +305,19 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '$size');
-      await tester.tap(find.text('Settings'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull, reason: '$size settings');
+      for (final screen in ['How to play', 'Stats', 'Colors', 'Settings']) {
+        await openMenu(tester, screen);
+        expect(tester.takeException(), isNull, reason: '$size $screen');
+        if (screen == 'How to play') {
+          await tester.tap(find.text('Play a guided game'));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: '$size guided game');
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+        }
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
     }
   });
 
