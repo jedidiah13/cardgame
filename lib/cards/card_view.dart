@@ -33,7 +33,7 @@ class CardView extends StatelessWidget {
       child: RepaintBoundary(
         child: CustomPaint(
           size: Size.infinite,
-          painter: _CardPainter(
+          painter: CardPainter(
             card: turn >= 0.5 ? card : null,
             look: AppearanceScope.of(context),
             highlighted: highlighted,
@@ -46,13 +46,14 @@ class CardView extends StatelessWidget {
   );
 }
 
-class _CardPainter extends CustomPainter {
-  _CardPainter({
+/// Draws one card. Also used directly by the win animation.
+class CardPainter extends CustomPainter {
+  CardPainter({
     required this.card,
     required this.look,
-    required this.highlighted,
-    required this.raised,
-    required this.shadow,
+    this.highlighted = false,
+    this.raised = false,
+    this.shadow = true,
   });
 
   /// Null paints the back.
@@ -256,7 +257,7 @@ class _CardPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_CardPainter old) =>
+  bool shouldRepaint(CardPainter old) =>
       old.card != card ||
       old.look != look ||
       old.highlighted != highlighted ||

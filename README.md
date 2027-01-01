@@ -1,6 +1,6 @@
 # Solitaire
 
-An offline Android app of simple games, with no ads or accounts. It starts with Klondike solitaire, which has difficulty settings, stats and a guided game, and more games are planned. It's built with [Flutter](https://flutter.dev), so the same code also runs in a browser.
+An offline Android app of solitaire games, with no ads or accounts: Klondike, Spider, FreeCell, Pyramid, TriPeaks, Golf and Yukon. Each game has its own difficulty settings, stats, rules and guided game. It's built with [Flutter](https://flutter.dev), so the same code also runs in a browser, without sound.
 
 ## Working on it
 
@@ -15,4 +15,11 @@ Android only installs an update over the old version if both are signed with the
 
 The app never keeps the screen on, so the phone's own screen timeout applies. Please keep it that way.
 
-The app icon is drawn in `tool/icon.svg`.
+The app icon is drawn in `tool/icon.svg`, and `tool/make_sounds.py` makes the sound effects.
+
+## Adding a game
+
+1. Write a `Solitaire` with the rules and a `GameInfo` that describes it, in `lib/games/`.
+2. Add it to the list in `lib/games/all.dart`.
+
+The table, hints, settings, stats and saved games then work without more code, and the tests in `test/` cover the new game automatically.

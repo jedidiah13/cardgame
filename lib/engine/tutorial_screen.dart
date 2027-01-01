@@ -3,22 +3,24 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../cards/appearance.dart';
+import '../preferences.dart';
 import 'board.dart';
-import 'game.dart';
-import 'tutorial.dart';
+import 'game_info.dart';
+import 'move.dart';
 
 /// A guided game. It isn't saved and doesn't count in the stats.
-class KlondikeTutorialScreen extends StatefulWidget {
-  const KlondikeTutorialScreen({super.key, required this.leftHanded});
+class TutorialScreen extends StatefulWidget {
+  const TutorialScreen({super.key, required this.info});
 
-  final bool leftHanded;
+  final GameInfo info;
 
   @override
-  State<KlondikeTutorialScreen> createState() => _KlondikeTutorialScreenState();
+  State<TutorialScreen> createState() => _TutorialScreenState();
 }
 
-class _KlondikeTutorialScreenState extends State<KlondikeTutorialScreen> {
-  final _game = tutorialGame();
+class _TutorialScreenState extends State<TutorialScreen> {
+  late final _game = widget.info.tutorialGame();
+  late final _steps = widget.info.tutorialSteps;
   int _index = 0;
   int _revision = 0;
   bool _wrongMove = false;
@@ -26,7 +28,7 @@ class _KlondikeTutorialScreenState extends State<KlondikeTutorialScreen> {
   /// Runs while "Show me" points out a move before making it.
   Timer? _showing;
 
-  TutorialStep get _step => tutorialSteps[_index];
+  TutorialStep get _step => _steps[_index];
 
   @override
   void dispose() {
@@ -76,11 +78,11 @@ class _KlondikeTutorialScreenState extends State<KlondikeTutorialScreen> {
         builder: (context, constraints) {
           final wide = constraints.maxWidth > constraints.maxHeight;
           final board = Expanded(
-            child: KlondikeBoard(
+            child: Board(
               game: _game,
               revision: _revision,
               onMove: _play,
-              leftHanded: widget.leftHanded,
+              leftHanded: PreferencesScope.of(context).leftHanded,
               hint: _showing == null ? null : _step.move,
             ),
           );
@@ -101,7 +103,7 @@ class _KlondikeTutorialScreenState extends State<KlondikeTutorialScreen> {
   Widget _panel(BuildContext context) {
     final theme = Theme.of(context);
     final busy = _showing != null;
-    final isLast = _index == tutorialSteps.length - 1;
+    final isLast = _index == _steps.length - 1;
     return Card(
       margin: const EdgeInsets.all(8),
       child: Padding(
@@ -119,7 +121,7 @@ class _KlondikeTutorialScreenState extends State<KlondikeTutorialScreen> {
                   spacing: 8,
                   children: [
                     Text(
-                      'Step ${_index + 1} of ${tutorialSteps.length}',
+                      'Step ${_index + 1} of ${_steps.length}',
                       style: theme.textTheme.labelLarge?.copyWith(
                         color: theme.colorScheme.primary,
                       ),

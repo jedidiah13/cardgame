@@ -2,47 +2,63 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../background.dart';
 import '../cards/appearance.dart';
 import '../cards/appearance_screen.dart';
+import '../preferences.dart';
 import '../rules_screen.dart';
+import '../sounds.dart';
 import '../stats.dart';
 import '../stats_screen.dart';
 import '../store.dart';
 import '../widgets.dart';
 import 'board.dart';
-import 'game.dart';
-import 'how_to_play.dart';
-import 'settings.dart';
+import 'celebration.dart';
+import 'game_info.dart';
+import 'move.dart';
+import 'options.dart';
 import 'settings_screen.dart';
+import 'solitaire.dart';
+import 'table_shape.dart';
 import 'tutorial_screen.dart';
 
-const _settingsKey = 'klondike.settings';
-const _gameKey = 'klondike.game';
-const _statsKey = 'klondike.stats';
+class GameScreen extends StatefulWidget {
+  const GameScreen({
+    super.key,
+    required this.info,
+    required this.store,
+    this.sounds = const SoundPlayer(),
+  });
 
-class KlondikeScreen extends StatefulWidget {
-  const KlondikeScreen({super.key, required this.store});
-
+  final GameInfo info;
   final Store store;
+  final SoundPlayer sounds;
 
   @override
-  State<KlondikeScreen> createState() => _KlondikeScreenState();
+  State<GameScreen> createState() => _GameScreenState();
 }
 
-class _KlondikeScreenState extends State<KlondikeScreen>
-    with WidgetsBindingObserver {
-  KlondikeSettings _settings = const KlondikeSettings();
+class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
+  GameInfo get _info => widget.info;
+  late OptionValues _settings = _info.optionsFrom();
 
   /// The settings this game was dealt with. Rules and help stay fixed for the
   /// whole game, so stats for each difficulty mean the same thing.
-  KlondikeSettings _dealt = const KlondikeSettings();
+  late OptionValues _dealt = _settings;
   GameStats _stats = GameStats();
-  KlondikeGame? _game;
+  Solitaire? _game;
   int _undosUsed = 0;
   int _revision = 0;
   final _seconds = ValueNotifier(0);
 
   Move? _hint;
+
+  /// Moves that follow the last hint, so that asking again is instant.
+  List<Move> _plan = const [];
+
+  /// Set while the app looks for a deal or a hint.
+  String? _busy;
+  bool _celebrating = false;
   Timer? _hintTimer;
   Timer? _autoTimer;
   Timer? _clock;
@@ -89,26 +105,26 @@ class _KlondikeScreenState extends State<KlondikeScreen>
   }
 
   Future<void> _load() async {
-    KlondikeGame? game;
+    Solitaire? game;
     try {
-      final settings = await widget.store.read(_settingsKey);
-      if (settings != null) _settings = KlondikeSettings.fromJson(settings);
+      final settings = await widget.store.read('${_info.id}.settings');
+      if (settings != null) _settings = _info.optionsFrom(settings);
     } catch (error) {
       debugPrint('Ignoring unreadable settings: $error');
     }
     try {
-      final stats = await widget.store.read(_statsKey);
+      final stats = await widget.store.read('${_info.id}.stats');
       if (stats != null) _stats = GameStats.fromJson(stats);
     } catch (error) {
       debugPrint('Ignoring unreadable stats: $error');
     }
     try {
-      final saved = await widget.store.read(_gameKey);
+      final saved = await widget.store.read('${_info.id}.game');
       if (saved != null) {
-        game = KlondikeGame.fromJson(saved['game'] as Map<String, dynamic>);
+        game = _info.fromJson(saved['game'] as Map<String, dynamic>);
         final dealt = saved['dealt'] as Map<String, dynamic>?;
         // Version 1.0.0 didn't save these with the game.
-        _dealt = dealt == null ? _settings : KlondikeSettings.fromJson(dealt);
+        _dealt = dealt == null ? _settings : _info.optionsFrom(dealt);
         _undosUsed = saved['undosUsed'] as int;
         _seconds.value = saved['seconds'] as int;
       }
@@ -127,7 +143,7 @@ class _KlondikeScreenState extends State<KlondikeScreen>
   Future<void> _save() async {
     final game = _game;
     if (game == null) return;
-    await widget.store.write(_gameKey, {
+    await widget.store.write('${_info.id}.game', {
       'game': game.toJson(),
       'dealt': _dealt.toJson(),
       'undosUsed': _undosUsed,
@@ -135,7 +151,7 @@ class _KlondikeScreenState extends State<KlondikeScreen>
     });
   }
 
-  void _show(KlondikeGame game) => setState(() {
+  void _show(Solitaire game) => setState(() {
     _game = game;
     _changed();
   });
@@ -153,33 +169,41 @@ class _KlondikeScreenState extends State<KlondikeScreen>
     final game = _game;
     if (game == null || game.isWon) return;
     if (!game.canUndo && _undosUsed == 0) return;
-    _stats.addLoss(_dealt.difficulty.name);
+    _stats.addLoss(_info.difficultyOf(_dealt).name);
     _saveStats();
   }
 
-  void _saveStats() => widget.store.write(_statsKey, _stats.toJson());
+  void _saveStats() => widget.store.write('${_info.id}.stats', _stats.toJson());
 
-  void _deal() {
+  Future<void> _deal() async {
+    if (_busy != null) return;
     _giveUp();
-    _dealt = _settings;
-    final rules = _settings.rules;
-    final solved = _settings.winnableDeals
-        ? KlondikeGame.winnable(rules)
-        : null;
+    final wanted = _settings;
+    Solitaire? solved;
+    if (wanted.winnable) {
+      setState(() => _busy = 'Finding a deal you can win');
+      solved = await findWinnable(_info, wanted);
+      if (!mounted) return;
+    }
+    _busy = null;
+    _dealt = wanted;
     _undosUsed = 0;
     _seconds.value = 0;
-    _show(solved ?? KlondikeGame.shuffled(rules));
+    _plan = const [];
+    _show(solved ?? _info.shuffled(wanted));
+    _sound(Sound.deal);
     _save();
-    if (_settings.winnableDeals && solved == null) {
+    if (wanted.winnable && solved == null) {
       _say(
-        "Couldn't find a solved deal with rules this strict, "
-        'so this one may not be winnable.',
+        "Couldn't find a solved deal with these rules, so this one may not be "
+        'winnable.',
       );
     }
   }
 
   void _restart() {
     _giveUp();
+    _plan = const [];
     setState(() {
       _game!.restart();
       _undosUsed = 0;
@@ -190,21 +214,49 @@ class _KlondikeScreenState extends State<KlondikeScreen>
   }
 
   bool _play(Move move) {
+    final game = _game!;
+    if (_busy != null || game.isWon) return false;
     _autoTimer?.cancel();
-    if (!_game!.play(move)) return false;
+    if (!game.play(move)) return false;
+    _plan = _plan.isNotEmpty && _plan.first == move
+        ? _plan.sublist(1)
+        : const [];
     setState(_changed);
     _save();
-    if (_game!.isWon) {
+    if (game.isWon) {
       _celebrate();
-    } else if (_settings.autoFoundation && !isFoundation(move.from)) {
+      return true;
+    }
+    _sound(_soundOf(move));
+    if (game.isStuck) {
+      _say(
+        _undosLeft == 0
+            ? 'There are no moves left.'
+            : 'There are no moves left. Undo, or start a new game.',
+      );
+    } else if (_prefs.autoFoundation && !_isHome(move.from)) {
       _tidyUp();
     }
     return true;
   }
 
+  Preferences get _prefs => PreferencesScope.controllerOf(context).value;
+
+  void _sound(Sound sound) {
+    if (_prefs.sounds) widget.sounds.play(sound);
+  }
+
+  bool _isHome(int pile) => _game!.shape.spots[pile].slot == Slot.ace;
+
+  Sound _soundOf(Move move) => _isHome(move.to)
+      ? Sound.home
+      : _game!.shape.spots[move.from].slot == Slot.stock
+      ? Sound.draw
+      : Sound.place;
+
   /// Sends cards that are no longer needed to the foundations, one at a time.
   void _tidyUp() {
-    final move = _game!.foundationMove(safeOnly: true);
+    final move = _game!.safeMove();
     if (move == null) return;
     _autoTimer = Timer(const Duration(milliseconds: 220), () {
       _play(move.asAuto);
@@ -215,8 +267,10 @@ class _KlondikeScreenState extends State<KlondikeScreen>
     final moves = [...?_finish];
     _autoTimer?.cancel();
     void step() {
-      _game!.play(moves.removeAt(0));
+      final move = moves.removeAt(0);
+      _game!.play(move);
       setState(_changed);
+      _sound(_soundOf(move));
       if (moves.isNotEmpty) {
         _autoTimer = Timer(const Duration(milliseconds: 90), step);
       } else {
@@ -235,6 +289,8 @@ class _KlondikeScreenState extends State<KlondikeScreen>
 
   void _undo() {
     _autoTimer?.cancel();
+    _plan = const [];
+    _sound(Sound.place);
     setState(() {
       _game!.undo();
       _undosUsed++;
@@ -243,14 +299,26 @@ class _KlondikeScreenState extends State<KlondikeScreen>
     _save();
   }
 
-  void _showHint() {
+  Future<void> _showHint() async {
     _hintTimer?.cancel();
-    final hint = _game!.hint();
-    setState(() => _hint = hint);
-    if (hint == null) {
-      _say('No helpful move found. Try undoing, or start a new game.');
-      return;
+    _autoTimer?.cancel();
+    if (_plan.isEmpty) {
+      setState(() => _busy = 'Looking for a move');
+      final solution = await findHint(_game!);
+      if (!mounted) return;
+      setState(() => _busy = null);
+      _plan = solution.moves ?? const [];
+      if (_plan.isEmpty) {
+        _say(
+          solution.isHopeless
+              ? "This game can't be won from here. Try undoing, or start a new "
+                    'game.'
+              : 'No helpful move found. Try undoing, or start a new game.',
+        );
+        return;
+      }
     }
+    setState(() => _hint = _plan.first);
     _hintTimer = Timer(const Duration(seconds: 2), () {
       setState(() => _hint = null);
     });
@@ -269,20 +337,23 @@ class _KlondikeScreenState extends State<KlondikeScreen>
       );
   }
 
-  void _setSettings(KlondikeSettings settings) {
+  void _setSettings(OptionValues settings) {
     setState(() => _settings = settings);
-    widget.store.write(_settingsKey, settings.toJson());
+    widget.store.write('${_info.id}.settings', settings.toJson());
   }
 
   Future<void> _openSettings() async {
     final before = _settings;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            KlondikeSettingsScreen(initial: _settings, onChanged: _setSettings),
+        builder: (_) => GameSettingsScreen(
+          info: _info,
+          initial: _settings,
+          onChanged: _setSettings,
+        ),
       ),
     );
-    if (!mounted || _settings.playsLike(before)) return;
+    if (!mounted || _settings == before) return;
     if (!_game!.canUndo && _undosUsed == 0) {
       _deal();
     } else {
@@ -301,6 +372,7 @@ class _KlondikeScreenState extends State<KlondikeScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final (icon, label, open) in [
+                (Icons.apps, 'All games', _leave),
                 (Icons.help_outline, 'How to play', _openRules),
                 (Icons.bar_chart, 'Stats', _openStats),
                 (Icons.palette_outlined, 'Colors', _openColors),
@@ -319,16 +391,17 @@ class _KlondikeScreenState extends State<KlondikeScreen>
     if (mounted) choice?.call();
   }
 
+  void _leave() => Navigator.of(context).pop();
+
   void _push(Widget screen) =>
       Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => screen));
 
   void _openRules() => _push(
     RulesScreen(
-      gameName: 'Klondike',
-      sections: klondikeRules(_dealt),
-      onGuidedGame: () =>
-          _push(KlondikeTutorialScreen(leftHanded: _settings.leftHanded)),
+      gameName: _info.name,
+      sections: _info.howToPlay(_dealt),
+      onGuidedGame: () => _push(TutorialScreen(info: _info)),
     ),
   );
 
@@ -336,7 +409,7 @@ class _KlondikeScreenState extends State<KlondikeScreen>
 
   void _openStats() => _push(
     StatsScreen(
-      gameName: 'Klondike',
+      gameName: _info.name,
       stats: _stats,
       levels: {
         for (final d in Difficulty.values)
@@ -366,14 +439,14 @@ class _KlondikeScreenState extends State<KlondikeScreen>
               children: [
                 Text('New game', style: Theme.of(context).textTheme.titleLarge),
                 DifficultyPicker(
-                  value: _settings.difficulty,
+                  value: _info.difficultyOf(_settings),
                   onChanged: (d) {
-                    _setSettings(_settings.withDifficulty(d));
+                    _setSettings(_info.withDifficulty(_settings, d));
                     update(() {});
                   },
                 ),
                 Text(
-                  _describe(_settings),
+                  _info.describe(_settings),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 FilledButton(
@@ -394,36 +467,26 @@ class _KlondikeScreenState extends State<KlondikeScreen>
     if (mounted) choice?.call();
   }
 
-  String _describe(KlondikeSettings s) {
-    final parts = [
-      'Draw ${s.drawCount}',
-      switch (s.maxPasses) {
-        0 => 'no limit on the stock',
-        1 => 'once through the stock',
-        final n => '$n times through the stock',
-      },
-      if (s.winnableDeals) 'winnable deals',
-      if (s.anyCardOnEmpty) 'any card in an empty column',
-      switch (s.undoLimit) {
-        null => 'unlimited undo',
-        0 => 'no undo',
-        final n => '$n undos',
-      },
-      s.hints ? 'hints' : 'no hints',
-    ];
-    return '${parts.join(', ')}.';
-  }
-
   Future<void> _celebrate() async {
     _stats.addWin(
-      _dealt.difficulty.name,
+      _info.difficultyOf(_dealt).name,
       seconds: _seconds.value,
       moves: _game!.moveCount,
     );
     _saveStats();
+    _sound(Sound.win);
     await Future<void>.delayed(const Duration(milliseconds: 400));
     if (!mounted) return;
-    final again = await showDialog<bool>(
+    if (_prefs.winAnimation && !MediaQuery.disableAnimationsOf(context)) {
+      setState(() => _celebrating = true);
+    } else {
+      _announceWin();
+    }
+  }
+
+  Future<void> _announceWin() async {
+    setState(() => _celebrating = false);
+    final next = await showDialog<VoidCallback>(
       context: context,
       builder: (context) => AlertDialog(
         icon: const Icon(Icons.emoji_events, size: 48),
@@ -434,75 +497,85 @@ class _KlondikeScreenState extends State<KlondikeScreen>
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Close'),
+            onPressed: () => Navigator.pop<VoidCallback>(context, _leave),
+            child: const Text('All games'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop<VoidCallback>(context, _deal),
             child: const Text('Deal again'),
           ),
         ],
       ),
     );
-    if (mounted && again == true) _deal();
+    if (mounted) next?.call();
   }
 
   @override
   Widget build(BuildContext context) {
     final game = _game;
-    return Scaffold(
-      backgroundColor: AppearanceScope.of(context).table.color,
-      body: SafeArea(
-        child: game == null
-            ? const Center(child: CircularProgressIndicator())
-            : OrientationBuilder(
-                builder: (context, orientation) {
-                  final portrait = orientation == Orientation.portrait;
-                  final board = Expanded(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        KlondikeBoard(
-                          game: game,
-                          revision: _revision,
-                          onMove: _play,
-                          leftHanded: _settings.leftHanded,
-                          hint: _hint,
-                        ),
-                        if (_finish != null)
-                          Align(
-                            alignment: const Alignment(0, 0.92),
-                            child: FilledButton.icon(
-                              onPressed: _finishGame,
-                              icon: const Icon(Icons.done_all),
-                              label: const Text('Finish'),
-                            ),
+    final prefs = PreferencesScope.of(context);
+    return PopScope(
+      onPopInvokedWithResult: (_, _) => _save(),
+      child: Scaffold(
+        backgroundColor: AppearanceScope.of(context).table.color,
+        body: SafeArea(
+          child: game == null
+              ? Center(child: _BusyNote(_busy ?? 'Loading'))
+              : OrientationBuilder(
+                  builder: (context, orientation) {
+                    final portrait = orientation == Orientation.portrait;
+                    final board = Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Board(
+                            game: game,
+                            revision: _revision,
+                            onMove: _play,
+                            leftHanded: prefs.leftHanded,
+                            hint: _hint,
                           ),
-                      ],
-                    ),
-                  );
-                  final controls = _controls(game, portrait);
-                  return portrait
-                      ? Column(children: [_status(game), board, controls])
-                      : Row(
-                          children: [
-                            board,
-                            Column(
-                              children: [
-                                _status(game, stacked: true),
-                                Expanded(child: controls),
-                              ],
+                          if (_busy != null)
+                            Center(child: _BusyNote(_busy!))
+                          else if (_celebrating)
+                            Celebration(onDone: _announceWin)
+                          else if (_finish != null)
+                            Align(
+                              alignment: const Alignment(0, 0.92),
+                              child: FilledButton.icon(
+                                onPressed: _finishGame,
+                                icon: const Icon(Icons.done_all),
+                                label: const Text('Finish'),
+                              ),
                             ),
-                          ],
-                        );
-                },
-              ),
+                        ],
+                      ),
+                    );
+                    final controls = _controls(game, portrait);
+                    return portrait
+                        ? Column(children: [_status(game), board, controls])
+                        : Row(
+                            children: [
+                              board,
+                              Column(
+                                children: [
+                                  _status(game, stacked: true),
+                                  Expanded(child: controls),
+                                ],
+                              ),
+                            ],
+                          );
+                  },
+                ),
+        ),
       ),
     );
   }
 
-  Widget _status(KlondikeGame game, {bool stacked = false}) {
+  Widget _status(Solitaire game, {bool stacked = false}) {
+    final prefs = PreferencesScope.of(context);
     final passes = game.passesLeft;
+    final stock = game.shape.spots.indexWhere((s) => s.slot == Slot.stock);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: DefaultTextStyle(
@@ -514,12 +587,13 @@ class _KlondikeScreenState extends State<KlondikeScreen>
             mainAxisSize: MainAxisSize.min,
             spacing: stacked ? 2 : 24,
             children: [
-              if (_settings.showTime)
+              if (prefs.showTime)
                 ValueListenableBuilder(
                   valueListenable: _seconds,
                   builder: (_, seconds, _) => Text(formatTime(seconds)),
                 ),
-              if (_settings.showMoves) Text('Moves ${game.moveCount}'),
+              if (prefs.showMoves) Text('Moves ${game.moveCount}'),
+              if (stock >= 0) Text('Stock ${game.piles[stock].length}'),
               if (passes != null) Text('Passes left $passes'),
             ],
           ),
@@ -528,29 +602,53 @@ class _KlondikeScreenState extends State<KlondikeScreen>
     );
   }
 
-  Widget _controls(KlondikeGame game, bool portrait) {
+  Widget _controls(Solitaire game, bool portrait) {
     final left = _undosLeft;
+    final ready = _busy == null && !game.isWon;
     return Flex(
       direction: portrait ? Axis.horizontal : Axis.vertical,
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
-        _Control(Icons.add_box_outlined, 'New', _newGame),
+        _Control(
+          Icons.add_box_outlined,
+          'New',
+          _busy == null && !_celebrating ? _newGame : null,
+        ),
         if (left != 0 || _dealt.undoLimit != 0)
           _Control(
             Icons.undo,
             left == null ? 'Undo' : 'Undo ($left)',
-            game.canUndo && !game.isWon && left != 0 ? _undo : null,
+            ready && game.canUndo && left != 0 ? _undo : null,
           ),
         if (_dealt.hints)
-          _Control(
-            Icons.lightbulb_outline,
-            'Hint',
-            game.isWon ? null : _showHint,
-          ),
-        _Control(Icons.menu, 'Menu', _openMenu),
+          _Control(Icons.lightbulb_outline, 'Hint', ready ? _showHint : null),
+        _Control(Icons.menu, 'Menu', _celebrating ? null : _openMenu),
       ],
     );
   }
+}
+
+class _BusyNote extends StatelessWidget {
+  const _BusyNote(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 16,
+        children: [
+          const SizedBox.square(
+            dimension: 24,
+            child: CircularProgressIndicator(strokeWidth: 3),
+          ),
+          Flexible(child: Text(text)),
+        ],
+      ),
+    ),
+  );
 }
 
 class _Control extends StatelessWidget {
