@@ -7,11 +7,12 @@ enum Suit {
   bool get isRed => this == hearts || this == diamonds;
 }
 
-/// One card of a standard 52-card deck. [id] runs from 0 to 51.
+/// One card. Ids 0 to 51 are a standard deck. Games that need several copies of
+/// a card add multiples of 52, so that every card still has its own id.
 extension type const PlayingCard(int id) {
   PlayingCard.of(Suit suit, int rank) : this(suit.index * 13 + rank - 1);
 
-  Suit get suit => Suit.values[id ~/ 13];
+  Suit get suit => Suit.values[id % 52 ~/ 13];
 
   /// 1 (ace) to 13 (king).
   int get rank => id % 13 + 1;
